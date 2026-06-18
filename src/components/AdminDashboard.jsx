@@ -180,6 +180,108 @@ function exportCSV(data) {
   URL.revokeObjectURL(url)
 }
 
+// ─── GSC helper functions ────────────────────────────────────────────────────
+
+function gscStatus(value, metric) {
+  if (metric === 'impressions') {
+    if (value === 0)   return { icon: '⚪', label: 'Nessun dato',   color: '#666' }
+    if (value < 100)   return { icon: '🔴', label: 'Molto basso',   color: '#E63946' }
+    if (value < 1000)  return { icon: '🟡', label: 'In crescita',   color: '#E6C229' }
+    return                    { icon: '🟢', label: 'Ottimo',        color: '#4ECDC4' }
+  }
+  if (metric === 'clicks') {
+    if (value === 0)   return { icon: '⚪', label: 'Nessun dato',   color: '#666' }
+    if (value < 10)    return { icon: '🔴', label: 'Molto basso',   color: '#E63946' }
+    if (value < 100)   return { icon: '🟡', label: 'In crescita',   color: '#E6C229' }
+    return                    { icon: '🟢', label: 'Buono',         color: '#4ECDC4' }
+  }
+  if (metric === 'ctr') {
+    const p = value * 100
+    if (p === 0)       return { icon: '⚪', label: 'Nessun dato',   color: '#666' }
+    if (p < 1)         return { icon: '🔴', label: 'Sotto media',   color: '#E63946' }
+    if (p < 4)         return { icon: '🟡', label: 'Nella media',   color: '#E6C229' }
+    return                    { icon: '🟢', label: 'Sopra media',   color: '#4ECDC4' }
+  }
+  if (metric === 'position') {
+    if (value === 0)   return { icon: '⚪', label: 'Nessun dato',   color: '#666' }
+    if (value > 30)    return { icon: '🔴', label: 'Fuori top 30',  color: '#E63946' }
+    if (value > 10)    return { icon: '🟡', label: 'Migliorabile',  color: '#E6C229' }
+    return                    { icon: '🟢', label: 'Prima pagina',  color: '#4ECDC4' }
+  }
+  return { icon: '⚪', label: '', color: '#666' }
+}
+
+function gscTrend(current, previous) {
+  if (!previous || previous === 0 || current === 0) return null
+  const delta = ((current - previous) / previous) * 100
+  if (Math.abs(delta) < 3) return null
+  const up = delta > 0
+  return { pct: Math.abs(delta).toFixed(0), up, color: up ? '#4ECDC4' : '#E63946', arrow: up ? '↑' : '↓' }
+}
+
+function gscPositionTrend(current, previous) {
+  if (!previous || previous === 0 || current === 0) return null
+  const delta = ((current - previous) / previous) * 100
+  if (Math.abs(delta) < 3) return null
+  const improved = delta < 0
+  return { pct: Math.abs(delta).toFixed(0), up: improved, color: improved ? '#4ECDC4' : '#E63946', arrow: improved ? '↑' : '↓' }
+}
+
+function gscHealthScore(totals) {
+  if (!totals || totals.impressions === 0) return null
+  const posScore = totals.position > 0 ? Math.max(0, 100 - (totals.position - 1) * 3.5) : 0
+  const ctrScore = Math.min(100, totals.ctr * 2000)
+  const volScore = Math.min(100, Math.log10(totals.impressions + 1) * 33)
+  const score    = Math.round(posScore * 0.4 + ctrScore * 0.4 + volScore * 0.2)
+  if (score >= 70) return { score, label: 'Ottimo',        color: '#4ECDC4' }
+  if (score >= 40) return { score, label: 'Discreto',      color: '#E6C229' }
+  return                  { score, label: 'Da migliorare', color: '#E63946' }
+}
+
+function gscInsights(totals, topQueries, topPages) {
+  const out = []
+  if (!totals || totals.impressions === 0) {
+    out.push({ icon: 'ℹ️', text: "Il sito non è ancora indicizzato da Google. Invia la sitemap in Search Console per accelerare l'indicizzazione." })
+    out.push({ icon: '⏳', text: "Tempi normali per un sito nuovo: Google impiega generalmente 1–4 settimane. Quando le pagine saranno indicizzate, qui appariranno dati di ranking, keyword e clic." })
+    return out
+  }
+  if (totals.ctr < 0.02 && totals.impressions > 100)
+    out.push({ icon: '💡', text: `CTR del ${(totals.ctr*100).toFixed(1)}% — sotto la media del settore (2–5%). Titoli e meta description più specifici possono aumentare i clic in modo significativo.` })
+  else if (totals.ctr >= 0.05)
+    out.push({ icon: '✅', text: `CTR del ${(totals.ctr*100).toFixed(1)}% — sopra la media. I title tag e le meta description sono efficaci nell'attirare clic.` })
+  if (totals.position > 20)
+    out.push({ icon: '📈', text: `Posizione media ${totals.position.toFixed(1)} — ancora fuori dalla prima pagina. Contenuti approfonditi e backlink di qualità accelerano la salita.` })
+  else if (totals.position <= 10 && totals.position > 0)
+    out.push({ icon: '🎯', text: `Posizione media ${totals.position.toFixed(1)} — il sito è già in prima pagina su Google.` })
+  if (topPages?.length > 0 && totals.impressions > 0) {
+    const pct = Math.round(topPages[0].impressions / totals.impressions * 100)
+    if (pct > 60)
+      out.push({ icon: '📄', text: `La pagina "${topPages[0].page || '/'}" genera il ${pct}% delle impression totali — è il punto di ingresso principale dal motore di ricerca.` })
+  }
+  if (topQueries?.length > 0) {
+    const best = [...topQueries].sort((a, b) => b.clicks - a.clicks)[0]
+    if (best.clicks > 0)
+      out.push({ icon: '🔍', text: `"${best.query}" è la keyword con più clic diretti (${best.clicks}). Considera di creare contenuti dedicati a questa query.` })
+  }
+  return out.slice(0, 4)
+}
+
+function gscSummary(gsc, days) {
+  const { totals, prev, topPages } = gsc
+  if (totals.impressions === 0)
+    return "Google Search Console è collegato correttamente, ma al momento non sono ancora disponibili dati di ricerca. Questo è normale per un sito appena pubblicato: quando Google inizierà a indicizzare le pagine, qui appariranno impression, clic, keyword e posizionamento nel tempo."
+  const period = days === 1 ? 'Oggi' : `Negli ultimi ${days} giorni`
+  let s = `${period} il sito è apparso ${totals.impressions.toLocaleString('it-IT')} volt${totals.impressions === 1 ? 'a' : 'e'} nei risultati di Google`
+  if (totals.clicks > 0) s += `, ricevendo ${totals.clicks.toLocaleString('it-IT')} clic (CTR ${(totals.ctr*100).toFixed(1)}%)`
+  if (totals.position > 0) s += `. La posizione media è ${totals.position.toFixed(1)}`
+  if (prev?.impressions > 0) {
+    const delta = Math.round((totals.impressions - prev.impressions) / prev.impressions * 100)
+    if (Math.abs(delta) >= 5) s += `. Le impression sono ${delta > 0 ? 'aumentate' : 'diminuite'} del ${Math.abs(delta)}% rispetto al periodo precedente`
+  }
+  if (topPages?.length > 0) s += `. La pagina con maggiore visibilità è "${topPages[0].page || '/'}"`
+  return s + '.'
+}
+
 export default function AdminDashboard() {
   const [range, setRange]       = useState('7d')
   const [data, setData]         = useState(null)
@@ -239,8 +341,12 @@ export default function AdminDashboard() {
   useEffect(() => { fetchData(); fetchGSC(); fetchFunnel() }, [fetchData, fetchGSC, fetchFunnel])
 
   const ga4Url = import.meta.env.VITE_GA4_URL || 'https://analytics.google.com'
-  const maxCountry = data?.byCountry?.[0]?.value || 1
+  const maxCountry  = data?.byCountry?.[0]?.value  || 1
   const maxReferrer = data?.byReferrer?.[0]?.value || 1
+  const gscDays     = range === '30d' ? 28 : range === '7d' ? 7 : 1
+  const gscHealth   = gsc?.available ? gscHealthScore(gsc.totals) : null
+  const gscIns      = gsc?.available ? gscInsights(gsc.totals, gsc.topQueries, gsc.topPages) : []
+  const gscSum      = gsc?.available ? gscSummary(gsc, gscDays) : ''
 
   return (
     <>
@@ -436,56 +542,141 @@ export default function AdminDashboard() {
 
                 {gsc?.available ? (
                   <>
-                    <div className="ad-gsc-grid">
-                      <div className="ad-gsc-kpi">
-                        <div className="ad-gsc-kpi-val">{gsc.totals.impressions.toLocaleString('it-IT')}</div>
-                        <div className="ad-gsc-kpi-label">Impression</div>
-                      </div>
-                      <div className="ad-gsc-kpi">
-                        <div className="ad-gsc-kpi-val">{gsc.totals.clicks.toLocaleString('it-IT')}</div>
-                        <div className="ad-gsc-kpi-label">Click</div>
-                      </div>
-                      <div className="ad-gsc-kpi">
-                        <div className="ad-gsc-kpi-val">{(gsc.totals.ctr * 100).toFixed(1)}%</div>
-                        <div className="ad-gsc-kpi-label">CTR</div>
-                      </div>
-                      <div className="ad-gsc-kpi">
-                        <div className="ad-gsc-kpi-val">{gsc.totals.position.toFixed(1)}</div>
-                        <div className="ad-gsc-kpi-label">Posizione media</div>
-                      </div>
+                    {/* Riepilogo in linguaggio naturale */}
+                    <div style={{ background:'#07100F', border:'1px solid #0D2020', borderRadius:8, padding:'12px 16px', marginBottom:16, fontSize:13, color:'#A0D4CE', lineHeight:1.8, fontWeight:300 }}>
+                      {gscSum}
                     </div>
 
-                    <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
-                      <div>
-                        <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#333', marginBottom:12 }}>Top keyword</div>
-                        <table className="ad-table">
-                          <thead><tr><th>Query</th><th className="num">Imp.</th><th className="num">Click</th></tr></thead>
-                          <tbody>
-                            {gsc.topQueries.map((q, i) => (
-                              <tr key={i}>
-                                <td style={{ maxWidth:200, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{q.query}</td>
-                                <td className="num">{q.impressions}</td>
-                                <td className="num">{q.clicks}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                    {/* KPI con descrizioni, stato e trend */}
+                    <div className="ad-gsc-grid" style={{ marginBottom:16 }}>
+                      {[
+                        { metric:'impressions', val: gsc.totals.impressions.toLocaleString('it-IT'),                    label:'Impression',     desc:'Quante volte il sito è apparso su Google.',                                     cur: gsc.totals.impressions, prv: gsc.prev?.impressions },
+                        { metric:'clicks',      val: gsc.totals.clicks.toLocaleString('it-IT'),                         label:'Click',          desc:'Quanti utenti hanno visitato il sito da Google.',                               cur: gsc.totals.clicks,      prv: gsc.prev?.clicks },
+                        { metric:'ctr',         val: (gsc.totals.ctr*100).toFixed(1)+'%',                               label:'CTR',            desc:'Percentuale di utenti che hanno cliccato dopo aver visto il sito su Google.',   cur: gsc.totals.ctr,         prv: gsc.prev?.ctr },
+                        { metric:'position',    val: gsc.totals.position > 0 ? gsc.totals.position.toFixed(1) : '—',   label:'Posizione media', desc:'Posizione media nei risultati di ricerca (1 = primo risultato).',              cur: gsc.totals.position,    prv: gsc.prev?.position, inv:true },
+                      ].map(({ metric, val, label, desc, cur, prv, inv }) => {
+                        const st    = gscStatus(cur, metric)
+                        const trend = inv ? gscPositionTrend(cur, prv) : gscTrend(cur, prv)
+                        return (
+                          <div key={metric} className="ad-gsc-kpi">
+                            <div className="ad-gsc-kpi-val">{val}</div>
+                            <div className="ad-gsc-kpi-label">{label}</div>
+                            <div style={{ fontSize:11, color:'#555', marginTop:5, lineHeight:1.5 }}>{desc}</div>
+                            <div style={{ display:'flex', alignItems:'center', gap:5, marginTop:8, flexWrap:'wrap' }}>
+                              <span style={{ fontSize:10, color: st.color }}>{st.icon} {st.label}</span>
+                              {trend && <span style={{ fontSize:10, color: trend.color }}>· {trend.arrow}{trend.pct}%</span>}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {/* Grafico andamento */}
+                    {gsc.timeline?.length > 1 && (
+                      <div style={{ marginBottom:16 }}>
+                        <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#555', marginBottom:10 }}>Andamento nel periodo</div>
+                        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+                          <div>
+                            <div style={{ fontSize:10, color:'#4ECDC4', marginBottom:4 }}>Impression</div>
+                            <ResponsiveContainer width="100%" height={110}>
+                              <LineChart data={gsc.timeline} margin={{ top:4, right:4, bottom:0, left:-30 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#111" />
+                                <XAxis dataKey="date" tickFormatter={d => d.slice(5)} tick={{ fill:'#555', fontSize:10 }} axisLine={false} tickLine={false} />
+                                <YAxis tick={{ fill:'#555', fontSize:10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                <Tooltip content={<DarkTooltip />} />
+                                <Line type="monotone" dataKey="impressions" stroke="#4ECDC4" strokeWidth={2} dot={false} activeDot={{ r:3 }} />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                          <div>
+                            <div style={{ fontSize:10, color:'#E63946', marginBottom:4 }}>Click</div>
+                            <ResponsiveContainer width="100%" height={110}>
+                              <LineChart data={gsc.timeline} margin={{ top:4, right:4, bottom:0, left:-30 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#111" />
+                                <XAxis dataKey="date" tickFormatter={d => d.slice(5)} tick={{ fill:'#555', fontSize:10 }} axisLine={false} tickLine={false} />
+                                <YAxis tick={{ fill:'#555', fontSize:10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                <Tooltip content={<DarkTooltip />} />
+                                <Line type="monotone" dataKey="clicks" stroke="#E63946" strokeWidth={2} dot={false} activeDot={{ r:3 }} />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#333', marginBottom:12 }}>Top pagine</div>
-                        <table className="ad-table">
-                          <thead><tr><th>Pagina</th><th className="num">Imp.</th><th className="num">CTR</th></tr></thead>
-                          <tbody>
-                            {gsc.topPages.map((p, i) => (
-                              <tr key={i}>
-                                <td>{p.page || '/'}</td>
-                                <td className="num">{p.impressions}</td>
-                                <td className="num">{(p.ctr * 100).toFixed(1)}%</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                    )}
+
+                    {/* Tabelle keyword e pagine — solo se ci sono dati */}
+                    {gsc.totals.impressions > 0 && (
+                      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16, marginBottom:16 }}>
+                        <div>
+                          <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#555', marginBottom:10 }}>Top keyword</div>
+                          {gsc.topQueries.length > 0 ? (
+                            <table className="ad-table">
+                              <thead><tr><th>Query</th><th className="num">Imp.</th><th className="num">Click</th><th className="num">CTR</th><th className="num">Pos.</th></tr></thead>
+                              <tbody>
+                                {gsc.topQueries.map((q, i) => (
+                                  <tr key={i}>
+                                    <td style={{ maxWidth:140, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{q.query}</td>
+                                    <td className="num">{q.impressions}</td>
+                                    <td className="num">{q.clicks}</td>
+                                    <td className="num">{(q.ctr*100).toFixed(1)}%</td>
+                                    <td className="num">{q.position.toFixed(0)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : <div className="ad-empty" style={{ padding:'16px 0' }}>Nessuna keyword</div>}
+                        </div>
+                        <div>
+                          <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#555', marginBottom:10 }}>Top pagine</div>
+                          {gsc.topPages.length > 0 ? (
+                            <table className="ad-table">
+                              <thead><tr><th>Pagina</th><th className="num">Imp.</th><th className="num">Click</th><th className="num">CTR</th><th className="num">Pos.</th></tr></thead>
+                              <tbody>
+                                {gsc.topPages.map((p, i) => (
+                                  <tr key={i}>
+                                    <td style={{ maxWidth:140, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.page || '/'}</td>
+                                    <td className="num">{p.impressions}</td>
+                                    <td className="num">{p.clicks}</td>
+                                    <td className="num">{(p.ctr*100).toFixed(1)}%</td>
+                                    <td className="num">{p.position ? p.position.toFixed(0) : '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : <div className="ad-empty" style={{ padding:'16px 0' }}>Nessuna pagina</div>}
+                        </div>
                       </div>
+                    )}
+
+                    {/* Insights */}
+                    {gscIns.length > 0 && (
+                      <div style={{ background:'#080F0E', border:'1px solid #0A1A18', borderRadius:8, padding:'14px 16px', marginBottom:16 }}>
+                        <div style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#4ECDC4', marginBottom:12 }}>Insights</div>
+                        {gscIns.map((item, i) => (
+                          <div key={i} style={{ display:'flex', gap:10, paddingBottom: i < gscIns.length-1 ? 10 : 0, marginBottom: i < gscIns.length-1 ? 10 : 0, borderBottom: i < gscIns.length-1 ? '1px solid #0A1A18' : 'none' }}>
+                            <span style={{ fontSize:14, flexShrink:0 }}>{item.icon}</span>
+                            <span style={{ fontSize:12, color:'#8AC4BE', lineHeight:1.6, fontWeight:300 }}>{item.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Footer: SEO Health + ultimo aggiornamento */}
+                    <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:8, paddingTop:12, borderTop:'1px solid #111' }}>
+                      {gscHealth ? (
+                        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                          <span style={{ fontSize:10, letterSpacing:'2px', textTransform:'uppercase', color:'#555' }}>SEO Health</span>
+                          <span style={{ fontFamily:"'Bebas Neue',sans-serif", fontSize:28, color: gscHealth.color, lineHeight:1 }}>{gscHealth.score}</span>
+                          <span style={{ fontSize:11, color: gscHealth.color }}>/100 · {gscHealth.label}</span>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize:11, color:'#444' }}>SEO Health: N/D — in attesa dei primi dati</span>
+                      )}
+                      {gsc.fetchedAt && (
+                        <span style={{ fontSize:11, color:'#444' }}>
+                          Aggiornato: {new Date(gsc.fetchedAt).toLocaleString('it-IT', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })}
+                        </span>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -497,7 +688,7 @@ export default function AdminDashboard() {
                       <code className="ad-setup-code">GSC_PRIVATE_KEY</code>
                       <code className="ad-setup-code">GSC_SITE_URL</code>
                       <br /><br />
-                      {gsc?.reason && <span style={{ color:'#333', fontSize:11 }}>Motivo: {gsc.reason}</span>}
+                      {gsc?.reason && <span style={{ color:'#555', fontSize:11 }}>Motivo: {gsc.reason}</span>}
                     </div>
                   </div>
                 )}

@@ -59,30 +59,46 @@ export default async function handler(req, res) {
     return res.status(200).json({ available: false, reason: 'GSC non configurato' })
   }
 
-  const days = parseInt(req.query.days || '28')
-  const endDate   = new Date().toISOString().slice(0, 10)
-  const startDate = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10)
+  const days        = parseInt(req.query.days || '28')
+  const endDate     = new Date().toISOString().slice(0, 10)
+  const startDate   = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10)
+  const prevEndDate = new Date(Date.now() - days * 86400_000 - 86400_000).toISOString().slice(0, 10)
+  const prevStart   = new Date(Date.now() - 2 * days * 86400_000 - 86400_000).toISOString().slice(0, 10)
 
   try {
     const token = await getAccessToken(email, privateKey)
 
-    // Query 1: metriche aggregate (nessuna dimensione)
-    const [overall, topQueries, topPages] = await Promise.all([
+    const [overall, topQueries, topPages, timeline, prevOverall] = await Promise.all([
       queryGSC(token, siteUrl, { startDate, endDate, rowLimit: 1 }),
       queryGSC(token, siteUrl, { startDate, endDate, dimensions: ['query'], rowLimit: 10 }),
       queryGSC(token, siteUrl, { startDate, endDate, dimensions: ['page'],  rowLimit: 10 }),
+      queryGSC(token, siteUrl, { startDate, endDate, dimensions: ['date'],  rowLimit: days + 1 }),
+      queryGSC(token, siteUrl, { startDate: prevStart, endDate: prevEndDate, rowLimit: 1 }),
     ])
 
-    const row = overall.rows?.[0] || {}
+    const row     = overall.rows?.[0]     || {}
+    const prevRow = prevOverall.rows?.[0] || {}
 
     return res.status(200).json({
-      available: true,
+      available:  true,
+      fetchedAt:  new Date().toISOString(),
       totals: {
         impressions: row.impressions || 0,
         clicks:      row.clicks      || 0,
         ctr:         row.ctr         || 0,
         position:    row.position    || 0,
       },
+      prev: {
+        impressions: prevRow.impressions || 0,
+        clicks:      prevRow.clicks      || 0,
+        ctr:         prevRow.ctr         || 0,
+        position:    prevRow.position    || 0,
+      },
+      timeline: (timeline.rows || []).map(r => ({
+        date:        r.keys[0],
+        impressions: r.impressions,
+        clicks:      r.clicks,
+      })),
       topQueries: (topQueries.rows || []).map(r => ({
         query:       r.keys[0],
         impressions: r.impressions,
@@ -95,6 +111,7 @@ export default async function handler(req, res) {
         impressions: r.impressions,
         clicks:      r.clicks,
         ctr:         r.ctr,
+        position:    r.position,
       })),
     })
   } catch (e) {
